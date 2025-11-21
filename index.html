@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="en" style="background-color: lightblue;">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cashier - Live Orders</title>
+<style>
+body { font-family: Arial, sans-serif; background: #f5f5f5; padding: 20px; direction: ltr; text-align: left; }
+h2 { margin-bottom: 6px; }
+#dateTime, #timeNow { color:#555; font-size:14px; margin-bottom:6px; }
+#ordersContainer { margin-top:12px; display:flex; flex-direction:column; gap:12px; }
+.order-card { background: #fff; padding:12px; border-radius:12px; box-shadow: 0 2px 6px rgba(0,0,0,0.12); display:flex; justify-content:space-between; gap:12px; align-items:flex-start; }
+.order-info { flex:1; text-align:left; }
+.order-info .small { font-size:14px; color:#555; margin-top:6px; }
+.order-meta { width:260px; text-align:right; }
+.order-meta .time { font-size:13px; color:#333; margin-bottom:8px; }
+.order-meta .total { font-weight:bold; margin-bottom:8px; }
+.controls { display:flex; flex-direction:column; gap:8px; }
+.controls button { display:block; width:100%; padding:8px 10px; border-radius:8px; border:none; cursor:pointer; color:#fff; transition:0.12s; }
+.btn-received { background:#28a745; } .btn-received:hover { background:#1e7e34; }
+.btn-delete { background:#e74c3c; } .btn-delete:hover { background:#c0392b; }
+.btn-print { background:#3498db; } .btn-print:hover { background:#217dbb; }
+.total-box { background:#fff; border-radius:10px; padding:12px; box-shadow:0 2px 5px rgba(0,0,0,0.12); font-size:18px; font-weight:bold; margin-top:14px; text-align:right; }
+@media print { .controls, .total-box, h2, #dateTime, #timeNow { display:none !important; } }
+
+
+
+</style>
+<style id="hb-stylesheet"></style>
+</head>
+<body style="background-color: lightblue;">
+
+<h2>Cashier - Live Orders</h2>
+<div id="dateTime">Date: --/--/----</div>
+<div id="timeNow">Time: --:--:--</div>
+<div id="ordersContainer"></div>
+
+<div id="settingsGear" style="position:fixed; top:10px; right:10px; cursor:pointer; font-size:24px;">⚙️</div>
+
+<div id="settingsPanel" style="display:none; position:fixed; top:50px; right:10px; background:#fff; padding:15px; border:1px solid #ccc; border-radius:8px; z-index:1000;">
+  <div><label>Dollar Rate: <input id="dollarRate" type="number" step="0.01"></label></div>
+  <div><label>Euro Rate: <input id="euroRate" type="number" step="0.01"></label></div>
+  <div><label>Serial Start: <input id="serialStart" type="number"></label></div>
+  <div><label>Discount %: <input id="discountPercent" type="number" step="1" min="0" max="100"></label></div>
+  <button id="saveSettings">Save</button>
+</div>
+
+
+
+<button id="enableSound" style="background: linear-gradient(135deg, rgb(255, 65, 108), rgb(255, 75, 43)); color: rgb(255, 255, 255); font-size: 16px; font-weight: bold; border: none; border-radius: 50px; padding: 12px 20px; cursor: pointer; box-shadow: rgba(0, 0, 0, 0.2) 0px 6px 15px; transition: 0.3s; position: absolute; top: 30px; right: 43%;" onmouseover="this.style.background='linear-gradient(135deg, #ff4b2b, #ff416c)';" onmouseout="this.style.background='linear-gradient(135deg, #ff416c, #ff4b2b)';" onmousedown="this.style.transform='scale(0.95)';" onmouseup="this.style.transform='scale(1)';">
+      🔊 Enable Sound
+    </button>
+
+
+<audio id="notificationSound" src="https://actions.google.com/sounds/v1/alarms/beep_short.ogg" preload="auto"></audio>
+<button id="ackButton" style="display:none;         background: linear-gradient(135deg, #ff416c, #ff4b2b);        color: #ffffff;        font-size: 16px;        font-weight: bold;        border: none;        border-radius: 50px;        padding: 12px 20px;        cursor: pointer;        box-shadow: 0 6px 15px rgba(0, 0, 0, 0.2);        transition: all 0.3s ease;        position: absolute;      top: 30px;      right: 43%;    " onmouseover="this.style.background='linear-gradient(135deg, #ff4b2b, #ff416c)';" onmouseout="this.style.background='linear-gradient(135deg, #ff416c, #ff4b2b)';" onmousedown="this.style.transform='scale(0.95)';" onmouseup="this.style.transform='scale(1)';"> Order Received ✅ </button>
+
+
+
+<div id="passwordModal" style="
+    position: fixed; top:0; left:0; width:100%; height:100%;
+    background: rgba(0,0,0,0.6); display:none; justify-content:center; align-items:center;">
+    
+    <div style="background:#fff; padding:20px; border-radius:10px; width:300px; text-align:center;">
+        <h3>Enter Password</h3>
+        <input id="passwordInput" type="password" style="padding:10px; width:90%; font-size:16px;">
+        <br><br>
+        <button id="passwordOk" style="padding:10px 20px;">OK</button>
+        <button id="passwordCancel" style="padding:10px 20px; margin-left:5px;">Cancel</button>
+    </div>
+</div>
+
+
+<script type="module">
+  
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import { getFirestore, collection, onSnapshot, doc, updateDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+
+const firebaseConfig = {
+  apiKey: "AIzaSyC-CxVvanJhToBRrDU0t0t8RYsM1B-aDP8",
+  authDomain: "fish-market-9d53c.firebaseapp.com",
+  projectId: "fish-market-9d53c",
+  storageBucket: "fish-market-9d53c.appspot.com",
+  messagingSenderId: "483438888463",
+  appId: "1:483438888463:web:xxxxxxxxxxxxx"
+};
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+
+
+const enableSoundBtn = document.getElementById("enableSound");
+const ackButton = document.getElementById("ackButton");
+const sound = document.getElementById("notificationSound");
+const alertSound = document.getElementById('notificationSound');
+
+let soundEnabled = false;
+let isAlerting = false;
+let audioInterval = null;
+
+
+
+
+
+
+
+enableSoundBtn.addEventListener("click", () => {
+  soundEnabled = true;
+  enableSoundBtn.style.display = "none";
+  alert("Sound enabled. It will play whenever a new order arrives ✅");
+});
+
+function startAlertSound() {
+  if(!soundEnabled || isAlerting) return;
+  isAlerting = true;
+  ackButton.style.display = "block";
+
+  alertSound.currentTime = 0;
+  alertSound.play().catch(()=>{}); 
+
+  audioInterval = setInterval(()=>{
+    alertSound.currentTime = 0;
+    alertSound.play().catch(()=>{});
+  }, 2000);
+}
+
+function stopAlertSound() {
+  isAlerting = false;
+  ackButton.style.display = "none";
+  if(audioInterval) { clearInterval(audioInterval); audioInterval = null; }
+  alertSound.pause();
+  alertSound.currentTime = 0;
+}
+
+ackButton.addEventListener("click", stopAlertSound);
+
+
+const colRef = collection(db, "orders");
+let firstLoad = true;
+
+onSnapshot(colRef, (snapshot) => {
+
+  if(firstLoad) { firstLoad = false; return; } 
+  if(snapshot.empty) return;
+
+  startAlertSound();
+});
+
+const ordersContainer = document.getElementById('ordersContainer');
+const gear = document.getElementById('settingsGear');
+const panel = document.getElementById('settingsPanel');
+const saveBtn = document.getElementById('saveSettings');
+const dollarRateInput = document.getElementById('dollarRate');
+const euroRateInput = document.getElementById('euroRate');
+const serialStartInput = document.getElementById('serialStart');
+const discountPercentInput = document.getElementById('discountPercent');
+
+let settings = JSON.parse(localStorage.getItem('settings')) || { dollarRate:50, euroRate:33, serialStart:1, serialNumber:null, discount:0 };
+
+dollarRateInput.value = settings.dollarRate ?? 50;
+euroRateInput.value = settings.euroRate ?? 33;
+serialStartInput.value = settings.serialStart ?? 1;
+discountPercentInput.value = settings.discount ?? 0;
+
+gear.onclick = ()=> panel.style.display = panel.style.display==='none'?'block':'none';
+saveBtn.onclick = ()=>{
+  settings.dollarRate = parseFloat(dollarRateInput.value) || 50;
+  settings.euroRate = parseFloat(euroRateInput.value) || 33;
+  settings.serialStart = parseInt(serialStartInput.value) || 1;
+  settings.discount = parseFloat(discountPercentInput.value) || 0;
+  settings.serialNumber = null;
+  localStorage.setItem('settings', JSON.stringify(settings));
+  alert("Settings saved!");
+};
+
+function updateDateTime(){
+  const now = new Date();
+  const d = String(now.getDate()).padStart(2,'0');
+  const m = String(now.getMonth()+1).padStart(2,'0');
+  const y = now.getFullYear();
+  let h = now.getHours();
+  const min = String(now.getMinutes()).padStart(2,'0');
+  const sec = String(now.getSeconds()).padStart(2,'0');
+  const ampm = h>=12?'PM':'AM';
+  h = h%12||12;
+  document.getElementById('dateTime').textContent = `Date: ${d}/${m}/${y}`;
+  document.getElementById('timeNow').textContent = `Time: ${h}:${min}:${sec} ${ampm}`;
+}
+setInterval(updateDateTime,1000);
+updateDateTime();
+
+function getNextSerialNumber(){
+  if(settings.serialNumber===null){ settings.serialNumber = settings.serialStart||1; }
+  else settings.serialNumber +=1;
+  localStorage.setItem('settings', JSON.stringify(settings));
+  return settings.serialNumber;
+}
+function printSingleOrder(data = {}, settingsParam = null) {
+    const liveSettings = settingsParam || JSON.parse(localStorage.getItem('settings')) || {};
+    const items = data.items || [];
+
+    let tableNumber = 'not assigned';
+    const tableItem = items.find(it => typeof it.name === 'string' && it.name.toLowerCase().startsWith('table:'));
+    if(tableItem){
+        const match = tableItem.name.match(/\d+/);
+        if(match) tableNumber = match[0];
+    }
+
+    const serialNumber = data.serialNumber ?? (liveSettings.serialStart ?? 1);
+    const servicePercent = liveSettings.servicePercent ?? 0.12;
+    const taxPercent = liveSettings.taxPercent ?? 0.14;
+    const discountPercent = data.discount ?? (liveSettings.discount ?? 0);
+    const usdRate = liveSettings.dollarRate ?? 30;
+    const euroRate = liveSettings.euroRate ?? 33;
+
+    const aggregatedItems = {};
+    items.forEach(it => {
+        if(typeof it.name === 'string' && it.name.toLowerCase().startsWith('table')) return;
+        const name = it.name || 'Item';
+        if (aggregatedItems[name]) aggregatedItems[name].qty += it.qty || 1;
+        else aggregatedItems[name] = { price: it.price || 0, qty: it.qty || 1 };
+    });
+
+    const itemsTotal = Object.values(aggregatedItems).reduce((sum,it) => sum + it.price * it.qty, 0);
+    const service = itemsTotal * servicePercent;
+    const tax = itemsTotal * taxPercent;
+    const totalBeforeDiscount = itemsTotal + service + tax;
+    const discountValue = totalBeforeDiscount * (discountPercent / 100);
+    const total = totalBeforeDiscount - discountValue;
+
+    const printedTime = new Date().toLocaleString('en-GB', { hour12:true });
+
+    const html = `
+    <div style="font-family:Arial; padding:15px; width:450px; margin:auto; font-size:24px;">
+        <svg class="Logo" 
+        height="120px" 
+        preserveAspectRatio="xMidYMid meet" 
+        version="1.0" 
+        viewBox="200 100 700 600" 
+        width="120px" 
+        xmlns="http://www.w3.org/2000/svg" 
+        style="position: relative; left:auto; bottom:60px; width: 500px; height: 250px;"> 
+        <g fill="#002D62" stroke="none" transform="translate(0.000000,1024.000000) scale(0.100000,-0.100000)">
+            <path d="M6715 7316 c-17 -7 -67 -36 -112 -64 -297 -186 -660 -283 -1125 -298 -312 -11 -554 10 -1228 106 -492 70 -572 79 -795 87 -262 9 -541 -21 -813 -88 -537 -132 -1046 -417 -1445 -808 -155 -154 -155 -151 -19 -289 397 -399 885 -626 1492 -692 133 -15 440 -15 590 -1 301 29 643 106 1005 226 226 75 382 133 875 323 804 310 1288 449 1850 529 180 25 667 25 830 0 264 -41 494 -113 701 -218 129 -65 259 -152 259 -173 0 -16 -183 -194 -275 -267 -247 -195 -508 -319 -840 -399 -227 -55 -322 -65 -640 -64 -306 0 -374 5 -845 59 -565 66 -697 77 -985 82 -302 6 -463 -3 -675 -38 -256 -43 -468 -108 -675 -209 -336 -164 -513 -340 -466 -462 14 -36 66 -68 113 -68 29 0 62 17 164 85 205 136 366 206 628 270 203 49 350 66 637 72 398 9 713 -16 1644 -129 71 -8 228 -13 445 -13 302 0 349 2 479 23 306 49 544 123 796 247 306 151 557 345 757 587 102 122 119 155 126 234 7 89 -9 126 -92 209 -206 205 -645 408 -1063 489 -505 99 -985 79 -1611 -65 -457 -106 -796 -217 -1512 -498 -959 -377 -1412 -491 -1940 -491 -467 1 -864 112 -1195 335 -142 96 -200 147 -192 168 9 24 228 196 354 277 246 161 560 287 868 348 199 40 283 47 575 47 324 -1 429 -10 885 -81 561 -86 653 -96 963 -101 428 -8 740 36 1057 148 274 96 534 264 588 381 33 71 15 147 -43 182 -33 19 -55 20 -95 2z"></path>
+            <path d="M2225 6346 c-69 -31 -115 -111 -115 -198 1 -167 169 -266 331 -197 172 74 152 343 -30 397 -51 16 -149 14 -186 -2z"></path>
+            <path d="M8031 6088 c-141 -69 -157 -295 -28 -392 115 -87 270 -27 313 121 55 187 -119 353 -285 271z"></path>
+        </g> 
+        </svg> 
+        <h1 style="position: relative; font-size:40px; margin: 0;text-align:center; bottom:120px" id="title">Fish Market</h1> 
+        <div style="text-align:center; font-size:30px; margin:6px 0;">Phone: 01270070111</div>
+        <div style="text-align:center; font-size:26px; font-weight:bold; margin:10px 0;">Order# ${serialNumber} | Table ${tableNumber}</div>
+        <hr style="border:2px dashed #000; margin:12px 0;">
+        <table style="width:100%; border-collapse:collapse; font-size:26px;">
+            <thead>
+                <tr>
+                    <th style="border:1px solid #000; padding:10px;">Item</th>
+                    <th style="border:1px solid #000; padding:10px;">Qty</th>
+                    <th style="border:1px solid #000; padding:10px;">Price</th>
+                    <th style="border:1px solid #000; padding:10px;">Total</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${Object.keys(aggregatedItems).map(name => {
+                    const it = aggregatedItems[name];
+                    const displayName = it.qty > 1 ? `${name} x${it.qty}` : name; 
+                    return `<tr>
+                        <td style="border:1px solid #000; padding:10px 12px;">${displayName}</td>
+                        <td style="border:1px solid #000; text-align:center; padding:10px 12px;">${it.qty}</td>
+                        <td style="border:1px solid #000; text-align:right; padding:10px 12px;">${it.price.toFixed(2)}</td>
+                        <td style="border:1px solid #000; text-align:right; padding:10px 12px;">${(it.price*it.qty).toFixed(2)}</td>
+                    </tr>`;
+                }).join('')}
+            </tbody>
+        </table>
+        <hr style="border-top:3px dashed #000; margin:12px 0;">
+        <div style="display:flex; justify-content:space-between; font-size:26px; margin:8px 0;">
+            <span>Service: ${service.toFixed(2)} EGP</span>
+            <span>Tax: ${tax.toFixed(2)} EGP</span>
+        </div>
+        <hr style="border-top:3px dashed #000; margin:12px 0;">
+        <div style="font-size:26px;">Discount (${discountPercent}%): -${discountValue.toFixed(2)} EGP</div>
+        <hr style="border-top:3px dashed #000; margin:12px 0;">
+        <div style="display:flex; justify-content:space-between; font-size:26px; margin:8px 0;">
+            <span>Total USD: ${(total/usdRate).toFixed(2)}</span>
+            <span>Total Euro: ${(total/euroRate).toFixed(2)}</span>
+        </div>
+        <hr style="border-top:3px dashed #000; margin:12px 0;">
+        <div style="text-align:center;font-weight:bold; font-size:32px;">Total LE: ${total.toFixed(2)}</div>
+        <hr style="border-top:3px dashed #000; margin:12px 0;">
+        <div style="font-size:24px;">Printed on: ${printedTime}</div>
+    </div>
+    `;
+
+    const css = `
+        @page { margin: 3mm; } 
+        body { margin: 0; padding: 0; font-family: Arial; }
+        table { border-collapse: collapse; }
+        th, td { border: 1px solid #000; padding: 4px; }
+    `;
+
+    let iframe = document.getElementById("printFrame");
+    if (!iframe) {
+        iframe = document.createElement("iframe");
+        iframe.id = "printFrame";
+        iframe.style.position = "absolute";
+        iframe.style.left = "-9999px"; 
+        iframe.style.top = "-9999px";
+        document.body.appendChild(iframe);
+    }
+
+    const frameDoc = iframe.contentWindow || iframe.contentDocument;
+    frameDoc.document.open();
+    frameDoc.document.write(`<style>${css}</style>` + html);
+    frameDoc.document.close();
+
+    setTimeout(() => {
+        frameDoc.focus();
+        try{ frameDoc.print(); }catch(e){}
+    }, 300);
+}
+
+
+
+function renderOrderCard(docId,data){
+  if(document.getElementById('order_'+docId)) return null;
+  const card = document.createElement('div'); card.className='order-card'; card.id='order_'+docId;
+  const info = document.createElement('div'); info.className='order-info';
+  info.innerHTML=`<strong>Order#: ${data.serialNumber} | Table: ${data.table||'-'}</strong>`;
+  (data.items||[]).forEach(it=>{
+    const div=document.createElement('div'); div.className='small';
+    div.innerHTML=`<strong>${it.name}</strong> - ${it.price} EGP`;
+    info.appendChild(div);
+  });
+
+  const meta = document.createElement('div'); meta.className='order-meta';
+  meta.innerHTML=`<div class="time">Received: ${new Date().toLocaleString()}</div><div class="total">Total: ${data.total??0} EGP</div>`;
+
+  const controls = document.createElement('div'); controls.className='controls';
+  const btnPrint=document.createElement('button'); btnPrint.className='btn-print'; btnPrint.textContent='Print 🖨️'; btnPrint.onclick=()=>printSingleOrder(data);
+
+  const btnReceived = document.createElement("button");
+  btnReceived.className = 'btn-received';
+  btnReceived.textContent = 'Received ✔️';
+  btnReceived.onclick = async () => {
+    const allowed = await askPassword();
+    if (!allowed) {
+        alert("❌ Wrong password");
+        return;
+    }
+
+    try {
+        await updateDoc(doc(db, "orders", docId), { status: "received" });
+    } catch (err) {
+        console.error('updateDoc error', err);
+    }
+
+    card.remove();
+};
+
+
+  
+
+
+  const btnDelete = document.createElement("button");
+  btnDelete.className = 'btn-delete';
+  btnDelete.textContent = ' Delete 🗑️';
+  btnDelete.onclick = async () => {
+      const pass = prompt("Enter password to delete this order:");
+      if (pass === null) return;
+      if (pass !== ADMIN_PASSWORD) { alert("❌ Wrong password"); return; }
+
+      if(!confirm('Confirm delete this order?')) return;
+      try{
+        await deleteDoc(doc(db, "orders", docId));
+      }catch(err){ console.error('deleteDoc error',err); }
+      card.remove();
+  };
+
+
+
+  btnDelete.onclick = async () => {
+    const allowed = await askPassword();
+    if (!allowed) {
+        alert("❌ Wrong password");
+        return;
+    }
+
+    try {
+        await deleteDoc(doc(db, "orders", docId));
+    } catch(err) {
+        console.error('deleteDoc error', err);
+    }
+
+    card.remove();
+};
+
+
+  controls.appendChild(btnPrint);
+  controls.appendChild(btnReceived);
+  controls.appendChild(btnDelete);
+
+  meta.appendChild(controls);
+  card.appendChild(info);
+  card.appendChild(meta);
+
+  return card;
+}
+
+
+const currentOrders = {}; 
+
+onSnapshot(collection(db,'orders'), snapshot=>{
+  snapshot.docs.forEach(docSnap=>{
+    const id = docSnap.id;
+    const data = docSnap.data();
+
+
+    if(data.status==='received'){
+      if(currentOrders[id]){
+        try{ currentOrders[id].cardElement.remove(); }catch(e){}
+        delete currentOrders[id];
+      }
+      return;
+    }
+
+    if(!data.serialNumber){
+      const newSerial = getNextSerialNumber();
+      data.serialNumber = newSerial;
+      try{ updateDoc(doc(db,'orders',id), { serialNumber: newSerial }); }catch(e){}
+    }
+
+    if(!currentOrders[id]){
+      const card = renderOrderCard(id, data);
+      if(card){
+        currentOrders[id] = { data, cardElement: card };
+        let inserted = false;
+        const cardsArray = Array.from(ordersContainer.children);
+        for(let i=0;i<cardsArray.length;i++){
+          const strong = cardsArray[i].querySelector('.order-info strong');
+          if(!strong) continue;
+          const match = strong.textContent.match(/\d+/);
+          const serial = match ? parseInt(match[0]) : 999999;
+          if(data.serialNumber < serial){
+            ordersContainer.insertBefore(card, cardsArray[i]);
+            inserted = true;
+            break;
+          }
+        }
+        if(!inserted) ordersContainer.appendChild(card);
+        try{ startAlertSound(); }catch(e){}
+      }
+    }
+    else {
+      currentOrders[id].data = data; 
+    }
+  });
+});
+
+document.addEventListener("click",()=>{ 
+  try{ alertSound.play().then(()=>{ alertSound.pause(); alertSound.currentTime=0; }).catch(()=>{}); }catch(e){}
+},{once:true});
+
+function getKeyInfo(e){
+    return {
+      key: (e.key || '').toLowerCase(),
+      code: (e.code || '').toLowerCase(),
+      keyCode: e.keyCode || e.which || 0,
+      ctrl: e.ctrlKey || false,
+      shift: e.shiftKey || false,
+      alt: e.altKey || false,
+      meta: e.metaKey || false
+    };
+}
+
+function handleKeydown(e){
+    const k = getKeyInfo(e);
+    const K = { F12: 123, U: 85, S: 83, I: 73, J: 74, C: 67, K: 75, P: 80, M: 77 };
+
+    const isF12 = (k.keyCode === K.F12) || k.key === 'f12' || k.code === 'f12';
+    const isCtrlU = (k.ctrl || k.meta) && (k.key === 'u' || k.keyCode === K.U);
+    const isCtrlS = (k.ctrl || k.meta) && (k.key === 's' || k.keyCode === K.S);
+    const isCtrlShiftI = (k.ctrl || k.meta) && k.shift && (k.key === 'i' || k.keyCode === K.I);
+
+    if(isF12 || isCtrlU || isCtrlS || isCtrlShiftI){
+      e.preventDefault();
+      e.stopPropagation();
+      return false;
+    }
+
+    if(k.keyCode === 93 || k.key === 'contextmenu' || k.code === 'contextmenu'){
+      e.preventDefault();
+      e.stopPropagation();
+      return false;
+    }
+}
+
+document.addEventListener('keydown', handleKeydown, true);
+
+document.addEventListener('contextmenu', function(e){ e.preventDefault(); }, true);
+
+let threshold = 160; let devtoolsOpen = false;
+function createOverlay(){ }
+function removeOverlay(){ }
+function detectByWindowSize(){
+  try{
+    const wDiff = Math.abs((window.outerWidth || 0) - (window.innerWidth || 0));
+    const hDiff = Math.abs((window.outerHeight || 0) - (window.innerHeight || 0));
+    return (wDiff > threshold) || (hDiff > threshold);
+  }catch(e){ return false; }
+}
+const _detector = new Image();
+Object.defineProperty(_detector, 'id', {
+  get: function(){ try{ createOverlay(); devtoolsOpen = true; }catch(e){} return 'detector'; }
+});
+function checkDevTools(){
+  let detected = false;
+  if(detectByWindowSize()) detected = true;
+  try{ console.log(_detector); }catch(e){}
+  if(detected && !devtoolsOpen){ devtoolsOpen = true; createOverlay(); console.warn('DevTools detected — overlay enabled.'); }
+  else if(!detected && devtoolsOpen){ devtoolsOpen = false; removeOverlay(); }
+}
+const intervalId = setInterval(checkDevTools, 1000);
+window.addEventListener('resize', checkDevTools);
+
+try{ console.info('Page protections (silent) enabled.'); }catch(e){}
+
+
+
+const ADMIN_PASSWORD = "1386";  
+
+function askPassword() {
+    return new Promise(resolve => {
+        const modal = document.getElementById("passwordModal");
+        const input = document.getElementById("passwordInput");
+        const ok = document.getElementById("passwordOk");
+        const cancel = document.getElementById("passwordCancel");
+
+        input.value = "";
+        modal.style.display = "flex";
+        input.focus();
+
+        ok.onclick = () => {
+            modal.style.display = "none";
+            resolve(input.value === ADMIN_PASSWORD);
+        };
+
+        cancel.onclick = () => {
+            modal.style.display = "none";
+            resolve(false);
+        };
+    });
+}
+
+
+</script>
+</body>
+</html>
